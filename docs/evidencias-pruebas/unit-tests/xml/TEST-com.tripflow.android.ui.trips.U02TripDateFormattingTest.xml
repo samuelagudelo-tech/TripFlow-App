@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.tripflow.android.ui.trips.U02TripDateFormattingTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-01T06:05:48" hostname="JUANES" time="0.027">
+  <properties/>
+  <testcase name="u02_formatDatesRangeAndParseDate_validAndInvalidInputs_returnsExpectedStrings" classname="com.tripflow.android.ui.trips.U02TripDateFormattingTest" time="0.027"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

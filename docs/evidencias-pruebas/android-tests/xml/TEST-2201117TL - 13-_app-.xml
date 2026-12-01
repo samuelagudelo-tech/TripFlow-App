@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<testsuite name="com.tripflow.android.ui.expenses.F02AddExpenseFunctionalTest" tests="3" failures="0" errors="0" skipped="0" time="31.628" timestamp="2026-12-01T06:04:48" hostname="localhost">
+  <properties>
+    <property name="device" value="2201117TL - 13" />
+    <property name="flavor" value="" />
+    <property name="project" value=":app" />
+  </properties>
+  <testcase name="f02_addExpenseToTrip_reflectedInExpenseDetailsSheet" classname="com.tripflow.android.ui.expenses.F02AddExpenseFunctionalTest" time="14.797" />
+  <testcase name="f01_createTrip_appearsInTripsList" classname="com.tripflow.android.ui.trips.F01CreateTripFunctionalTest" time="10.129" />
+  <testcase name="f03_newTripValidation_emptyFieldsAndMissingDates_displaysErrors" classname="com.tripflow.android.ui.trips.F03NewTripValidationFunctionalTest" time="4.683" />
+</testsuite>
