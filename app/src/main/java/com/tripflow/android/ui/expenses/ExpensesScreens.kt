@@ -6,20 +6,25 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -43,8 +48,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -58,11 +61,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,13 +76,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.tripflow.android.data.local.entity.TripEntity
 import com.tripflow.android.data.model.Expense
 import com.tripflow.android.ui.theme.BrandPrimary
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import com.tripflow.android.ui.theme.CatEntertainmentBg
 import com.tripflow.android.ui.theme.CatEntertainmentText
 import com.tripflow.android.ui.theme.CatFlightsBg
@@ -169,7 +181,7 @@ private fun ExpenseRow(expense: Expense, trips: List<TripEntity>, onClick: () ->
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(expense.createdAt.ifBlank { "Sin fecha" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatExpenseDate(expense.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text("-${expense.amount}", color = BrandPrimary, style = MaterialTheme.typography.titleSmall)
@@ -204,7 +216,7 @@ private fun ExpenseDetailsSheet(expense: Expense, trips: List<TripEntity>, onDis
             Text(expense.title, style = MaterialTheme.typography.titleLarge)
             Text(tripName(expense, trips), color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider(Modifier.padding(vertical = 18.dp))
-            DetailLine("Fecha", expense.createdAt.ifBlank { "Sin fecha" })
+            DetailLine("Fecha", formatExpenseDate(expense.createdAt))
             DetailLine("Categoría", categoryFor(expense.category).label)
             DetailLine("Monto", "-${expense.amount}")
             if (expense.receiptUrl != null) {
@@ -249,7 +261,7 @@ fun NewExpenseScreen(
     var tripExpanded by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf(ExpenseCategory.LODGING) }
     var categoryExpanded by remember { mutableStateOf(false) }
-    var date by remember { mutableStateOf("") }
+    var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
     var description by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -337,9 +349,19 @@ fun NewExpenseScreen(
                 tripExpanded = false
             }
 
+            val formattedDate = selectedDate?.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
             FieldLabel("Fecha")
-            OutlinedButton(onClick = { showDatePicker = true }, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(8.dp)) {
-                Text(if (date.isBlank()) "Fecha del Gasto" else date, Modifier.weight(1f), color = if (date.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            OutlinedButton(
+                onClick = { showDatePicker = true },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp)
+            ) {
+                Text(
+                    text = formattedDate ?: "Fecha del Gasto",
+                    modifier = Modifier.weight(1f),
+                    color = if (formattedDate == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                )
                 Icon(Icons.Default.CalendarMonth, "Seleccionar fecha")
             }
 
@@ -369,6 +391,7 @@ fun NewExpenseScreen(
                 shape = RoundedCornerShape(8.dp)
             )
             Spacer(Modifier.height(14.dp))
+            val dateIso = selectedDate?.toString() ?: LocalDate.now().toString()
             Button(
                 onClick = {
                     selectedTrip?.let { trip ->
@@ -376,7 +399,7 @@ fun NewExpenseScreen(
                         if (overdraft) {
                             showOverdraft = true
                         } else {
-                            onSaveExpense(createExpense(description, amount, category, date, receiptUri, trip.id))
+                            onSaveExpense(createExpense(description, amount, category, dateIso, receiptUri, trip.id))
                             onNavigateBack()
                         }
                     }
@@ -391,21 +414,17 @@ fun NewExpenseScreen(
     }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState()
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let {
-                        date = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault()).format(java.util.Date(it))
-                    }
-                    showDatePicker = false
-                }) { Text("Aceptar") }
-            },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancelar") } }
-        ) { DatePicker(state = datePickerState) }
+        VerticalDatePickerDialog(
+            initialDate = selectedDate ?: LocalDate.now(),
+            onDismiss = { showDatePicker = false },
+            onConfirm = { picked ->
+                selectedDate = picked
+                showDatePicker = false
+            }
+        )
     }
     if (showOverdraft) {
+        val dateIso = selectedDate?.toString() ?: LocalDate.now().toString()
         AlertDialog(
             onDismissRequest = { showOverdraft = false },
             title = { Text("Posible sobregiro") },
@@ -414,7 +433,7 @@ fun NewExpenseScreen(
                 TextButton(onClick = {
                     selectedTrip?.let { trip ->
                         showOverdraft = false
-                        onSaveExpense(createExpense(description, amount, category, date, receiptUri, trip.id))
+                        onSaveExpense(createExpense(description, amount, category, dateIso, receiptUri, trip.id))
                         onNavigateBack()
                     }
                 }) { Text("Registrar", color = DestructiveRed) }
@@ -492,3 +511,184 @@ private fun tripLabel(trip: TripEntity) =
 
 private fun tripName(expense: Expense, trips: List<TripEntity>) =
     trips.firstOrNull { it.id.toString() == expense.tripId }?.destination ?: "Viaje sin asignar"
+
+private fun formatExpenseDate(rawDate: String): String {
+    val trimmed = rawDate.trim()
+    if (trimmed.isBlank()) return "Sin fecha"
+    val outFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+
+    trimmed.toLongOrNull()?.let { millis ->
+        return try {
+            Instant.ofEpochMilli(millis)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+                .format(outFormatter)
+        } catch (_: Exception) {
+            trimmed
+        }
+    }
+
+    if (trimmed.length >= 10 && trimmed[4] == '-' && trimmed[7] == '-') {
+        try {
+            return LocalDate.parse(trimmed.take(10), DateTimeFormatter.ISO_LOCAL_DATE)
+                .format(outFormatter)
+        } catch (_: Exception) {
+        }
+    }
+
+    return trimmed
+}
+
+/**
+ * Selector de fecha con desplazamiento vertical (bajando/subiendo por meses)
+ * y manejo directo de LocalDate para evitar desfases de zona horaria.
+ */
+@Composable
+private fun VerticalDatePickerDialog(
+    initialDate: LocalDate,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalDate) -> Unit
+) {
+    val today = remember { LocalDate.now() }
+    var tempSelectedDate by remember { mutableStateOf(initialDate) }
+    val months = remember {
+        val base = YearMonth.from(today)
+        (-12..24).map { offset -> base.plusMonths(offset.toLong()) }
+    }
+    val initialMonthIndex = remember(initialDate) {
+        months.indexOf(YearMonth.from(initialDate)).coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialMonthIndex)
+    val esLocale = remember { Locale("es", "ES") }
+    val headerFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", esLocale) }
+    val monthTitleFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", esLocale) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "Seleccionar fecha",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = tempSelectedDate.format(headerFormatter).replaceFirstChar { it.uppercase() },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                // Encabezado fijo de días (Domingo a Sábado)
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    listOf("D", "L", "M", "M", "J", "V", "S").forEach { dayLetter ->
+                        Text(
+                            text = dayLetter,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                // Lista vertical de meses (desplazamiento hacia abajo/arriba)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(months, key = { it.toString() }) { month ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = month.format(monthTitleFormatter).replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+
+                            val firstOffset = month.atDay(1).dayOfWeek.value % 7
+                            val totalDays = month.lengthOfMonth()
+                            val cells = List(firstOffset) { null } + (1..totalDays).map { month.atDay(it) }
+                            val weeks = cells.chunked(7)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                weeks.forEach { week ->
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        for (col in 0 until 7) {
+                                            val day = week.getOrNull(col)
+                                            if (day == null) {
+                                                Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                                            } else {
+                                                val isSelected = day == tempSelectedDate
+                                                val isToday = day == today
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .aspectRatio(1f)
+                                                        .padding(2.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (isSelected) BrandPrimary else Color.Transparent
+                                                        )
+                                                        .then(
+                                                            if (!isSelected && isToday) {
+                                                                Modifier.border(1.dp, BrandPrimary, CircleShape)
+                                                            } else {
+                                                                Modifier
+                                                            }
+                                                        )
+                                                        .clickable { tempSelectedDate = day },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = day.dayOfMonth.toString(),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
+                                                        color = when {
+                                                            isSelected -> Color.White
+                                                            isToday -> BrandPrimary
+                                                            else -> MaterialTheme.colorScheme.onSurface
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancelar", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { onConfirm(tempSelectedDate) }) {
+                        Text("Aceptar", color = BrandPrimary, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -63,22 +63,7 @@ fun DashboardScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         Scaffold(
-            containerColor = Color.Transparent,
-            floatingActionButton = {
-                // Speed Dial FAB tipo Nequi
-                SpeedDialFab(
-                    isOpen = isSpeedDialOpen,
-                    onToggle = { isSpeedDialOpen = !isSpeedDialOpen },
-                    onNewTrip = {
-                        isSpeedDialOpen = false
-                        onNavigateToNewTrip()
-                    },
-                    onNewExpense = {
-                        isSpeedDialOpen = false
-                        onNavigateToNewExpense()
-                    }
-                )
-            }
+            containerColor = Color.Transparent
         ) { paddingValues ->
             if (uiState.isLoading) {
                 Box(
@@ -93,7 +78,8 @@ fun DashboardScreen(
                 // Estado de bienvenida cuando no hay viajes registrados en Room
                 DashboardEmptyState(
                     paddingValues = paddingValues,
-                    onNewTripClick = onNavigateToNewTrip
+                    onNewTripClick = onNavigateToNewTrip,
+                    onLogout = onLogout
                 )
             } else {
                 // Contenido principal del Dashboard con datos reales de Room
@@ -106,7 +92,7 @@ fun DashboardScreen(
             }
         }
 
-        // Overlay semitransparente cuando el Speed Dial está abierto
+        // Overlay semitransparente detrás del Speed Dial para atenuar el fondo
         if (isSpeedDialOpen) {
             Box(
                 modifier = Modifier
@@ -118,6 +104,23 @@ fun DashboardScreen(
                     ) { isSpeedDialOpen = false }
             )
         }
+
+        // Speed Dial FAB por delante del overlay oscuro para que las opciones sean visibles y clicables
+        SpeedDialFab(
+            isOpen = isSpeedDialOpen,
+            onToggle = { isSpeedDialOpen = !isSpeedDialOpen },
+            onNewTrip = {
+                isSpeedDialOpen = false
+                onNavigateToNewTrip()
+            },
+            onNewExpense = {
+                isSpeedDialOpen = false
+                onNavigateToNewExpense()
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 16.dp)
+        )
     }
 }
 
@@ -483,8 +486,25 @@ private fun ExpensesChartCard(
     currency: String,
     onRangeSelected: (TimeRangeFilter) -> Unit
 ) {
-    var selectedBarIndex by remember { mutableStateOf<Int?>(null) }
-    val maxAmount = (dailyStats.maxOfOrNull { it.amount } ?: 1.0).coerceAtLeast(10.0)
+    var selectedBarIndex by remember(selectedRange) { mutableStateOf<Int?>(null) }
+    val rawMax = dailyStats.maxOfOrNull { it.amount } ?: 0.0
+    val maxAmount = if (rawMax > 0.0) rawMax else 1.0
+    val scrollState = rememberScrollState()
+
+    // En vista mensual, desplazar automáticamente hacia hoy o el último día con gasto
+    LaunchedEffect(selectedRange, dailyStats) {
+        if (selectedRange == TimeRangeFilter.MONTH && dailyStats.isNotEmpty()) {
+            val todayStr = LocalDate.now().toString()
+            val targetIdx = dailyStats.indexOfFirst { it.dateString == todayStr }
+                .takeIf { it >= 0 }
+                ?: dailyStats.indexOfLast { it.amount > 0.0 }
+                    .takeIf { it >= 0 }
+                ?: 0
+            if (targetIdx > 3) {
+                scrollState.scrollTo(((targetIdx - 3) * 90).coerceAtMost(scrollState.maxValue))
+            }
+        }
+    }
 
     Card(
         modifier = Modifier
@@ -557,7 +577,7 @@ private fun ExpensesChartCard(
                         color = BrandPrimary
                     ) {
                         Text(
-                            text = "${stat.dateString}: " + String.format(Locale.US, "$%,.2f %s", stat.amount, currency),
+                            text = "${formatChartTooltipDate(stat.dateString)}: " + String.format(Locale.US, "$%,.2f %s", stat.amount, currency),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
@@ -577,7 +597,6 @@ private fun ExpensesChartCard(
             }
 
             // Área de Barras
-            val scrollState = rememberScrollState()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -586,17 +605,26 @@ private fun ExpensesChartCard(
                         if (selectedRange == TimeRangeFilter.MONTH) Modifier.horizontalScroll(scrollState)
                         else Modifier
                     ),
-                horizontalArrangement = if (selectedRange == TimeRangeFilter.WEEK) Arrangement.SpaceBetween else Arrangement.spacedBy(10.dp),
+                horizontalArrangement = if (selectedRange == TimeRangeFilter.WEEK) Arrangement.spacedBy(4.dp) else Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
                 dailyStats.forEachIndexed { index, stat ->
                     val isSelected = selectedBarIndex == index
-                    val heightFraction = (stat.amount / maxAmount).toFloat().coerceIn(0.04f, 1f)
+                    val heightFraction = if (stat.amount > 0.0) {
+                        (stat.amount / maxAmount).toFloat().coerceIn(0.12f, 1f)
+                    } else {
+                        0.04f
+                    }
+                    val itemModifier = if (selectedRange == TimeRangeFilter.WEEK) {
+                        Modifier.weight(1f)
+                    } else {
+                        Modifier.width(26.dp)
+                    }
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(if (selectedRange == TimeRangeFilter.WEEK) 36.dp else 24.dp)
+                        modifier = itemModifier
+                            .fillMaxHeight()
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -633,7 +661,7 @@ private fun ExpensesChartCard(
                             text = stat.dayLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (isSelected || stat.amount > 0) FontWeight.Bold else FontWeight.Normal,
                                 color = if (isSelected) BrandPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             maxLines = 1
@@ -673,16 +701,34 @@ private fun ChartTabButton(
 @Composable
 private fun DashboardEmptyState(
     paddingValues: PaddingValues,
-    onNewTripClick: () -> Unit
+    onNewTripClick: () -> Unit,
+    onLogout: () -> Unit
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(paddingValues)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
     ) {
+        IconButton(
+            onClick = onLogout,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 12.dp, end = 12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ExitToApp,
+                contentDescription = "Cerrar sesión",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
         // Logo o ícono destacado
         Surface(
             shape = CircleShape,
@@ -744,6 +790,7 @@ private fun DashboardEmptyState(
                 )
             )
         }
+        }
     }
 }
 
@@ -755,7 +802,8 @@ private fun SpeedDialFab(
     isOpen: Boolean,
     onToggle: () -> Unit,
     onNewTrip: () -> Unit,
-    onNewExpense: () -> Unit
+    onNewExpense: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val rotation by animateFloatAsState(
         targetValue = if (isOpen) 45f else 0f,
@@ -766,7 +814,7 @@ private fun SpeedDialFab(
     Column(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.padding(bottom = 12.dp, end = 4.dp)
+        modifier = modifier.padding(bottom = 12.dp, end = 4.dp)
     ) {
         // Elementos desplegables
         AnimatedVisibility(
@@ -903,5 +951,15 @@ private fun formatTripDates(startDateStr: String, endDateStr: String): String {
         "${start.format(outFormatter)} - ${end.format(outYearFormatter)}"
     } catch (_: Exception) {
         "$startDateStr - $endDateStr"
+    }
+}
+
+private fun formatChartTooltipDate(dateStr: String): String {
+    return try {
+        val date = LocalDate.parse(dateStr.take(10), DateTimeFormatter.ISO_LOCAL_DATE)
+        date.format(DateTimeFormatter.ofPattern("EEE dd MMM", Locale("es", "ES")))
+            .replaceFirstChar { it.uppercase() }
+    } catch (_: Exception) {
+        dateStr
     }
 }

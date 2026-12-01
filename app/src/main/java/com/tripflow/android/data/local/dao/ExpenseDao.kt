@@ -18,6 +18,16 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE tripId = :tripId ORDER BY date DESC")
     fun getExpensesByTrip(tripId: Long): Flow<List<ExpenseEntity>>
 
+    @Query(
+        """
+        SELECT expenses.* FROM expenses
+        INNER JOIN trips ON expenses.tripId = trips.id
+        WHERE trips.userId = :userId
+        ORDER BY expenses.date DESC
+        """
+    )
+    fun getExpensesByUser(userId: Long): Flow<List<ExpenseEntity>>
+
     @Query("SELECT * FROM expenses ORDER BY date DESC")
     fun getAllExpenses(): Flow<List<ExpenseEntity>>
 

@@ -165,7 +165,16 @@ fun AppNavigation(
 
             // Preferences Module
             composable(Screen.Preferences.route) {
-                PreferencesScreen()
+                val authViewModel: AuthViewModel = viewModel()
+                PreferencesScreen(
+                    onLogout = {
+                        authViewModel.signOut {
+                            navController.navigate(Screen.Login.route) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        }
+                    }
+                )
             }
         }
     }

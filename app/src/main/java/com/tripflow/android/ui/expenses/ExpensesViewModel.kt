@@ -7,48 +7,65 @@ import com.tripflow.android.data.local.TripFlowDatabase
 import com.tripflow.android.data.local.entity.ExpenseEntity
 import com.tripflow.android.data.local.entity.TripEntity
 import com.tripflow.android.data.model.Expense
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.tripflow.android.data.session.UserSessionManager
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 class ExpensesViewModel(application: Application) : AndroidViewModel(application) {
     private val database = TripFlowDatabase.getDatabase(application)
     private val expenseDao = database.expenseDao()
     private val tripDao = database.tripDao()
+    private val sessionManager = UserSessionManager.getInstance(application)
 
-    private val _expenses = MutableStateFlow<List<Expense>>(emptyList())
-    val expenses: StateFlow<List<Expense>> = _expenses.asStateFlow()
-
-    private val _trips = MutableStateFlow<List<TripEntity>>(emptyList())
-    val trips: StateFlow<List<TripEntity>> = _trips.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            expenseDao.getAllExpenses().collect { storedExpenses ->
-                _expenses.value = storedExpenses.map { it.toModel() }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val expenses: StateFlow<List<Expense>> = sessionManager.activeUserId
+        .flatMapLatest { uid ->
+            if (uid <= 0L) {
+                flowOf(emptyList())
+            } else {
+                expenseDao.getExpensesByUser(uid).map { storedExpenses ->
+                    storedExpenses.map { it.toModel() }
+                }
             }
         }
-        viewModelScope.launch {
-            tripDao.getAllTrips().collect { storedTrips ->
-                _trips.value = storedTrips
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val trips: StateFlow<List<TripEntity>> = sessionManager.activeUserId
+        .flatMapLatest { uid ->
+            if (uid <= 0L) {
+                flowOf(emptyList())
+            } else {
+                tripDao.getTripsByUser(uid)
             }
         }
-    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun addExpense(expense: Expense) {
         val tripId = expense.tripId.toLongOrNull() ?: return
+        val activeUid = sessionManager.activeUserId.value
+        if (activeUid <= 0L) return
 
         viewModelScope.launch {
-            expenseDao.insertExpense(
-                ExpenseEntity(
-                    tripId = tripId,
-                    title = expense.title,
-                    amount = expense.amount,
-                    category = expense.category,
-                    date = expense.createdAt.ifBlank { System.currentTimeMillis().toString() }
+            val trip = tripDao.getTripById(tripId)
+            if (trip != null && trip.userId == activeUid) {
+                expenseDao.insertExpense(
+                    ExpenseEntity(
+                        tripId = tripId,
+                        title = expense.title,
+                        amount = expense.amount,
+                        category = expense.category,
+                        date = expense.createdAt.ifBlank { LocalDate.now().toString() }
+                    )
                 )
-            )
+            }
         }
     }
 

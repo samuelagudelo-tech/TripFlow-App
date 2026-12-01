@@ -6,14 +6,26 @@ import androidx.lifecycle.viewModelScope
 import com.tripflow.android.data.local.TripFlowDatabase
 import com.tripflow.android.data.local.entity.ExpenseEntity
 import com.tripflow.android.data.local.entity.TripEntity
+import com.tripflow.android.data.session.UserSessionManager
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
@@ -21,47 +33,71 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     private val database = TripFlowDatabase.getDatabase(application)
     private val tripDao = database.tripDao()
     private val expenseDao = database.expenseDao()
+    private val sessionManager = UserSessionManager.getInstance(application)
 
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+
+    private val selectedTimeRange = MutableStateFlow(TimeRangeFilter.WEEK)
+    private var dashboardJob: Job? = null
 
     init {
         loadDashboardData()
     }
 
     fun setTimeRange(filter: TimeRangeFilter) {
-        _uiState.update { current ->
-            val updatedStats = calculateDailyStats(current.activeTripExpenses, filter)
-            current.copy(selectedTimeRange = filter, dailyStats = updatedStats)
-        }
+        selectedTimeRange.value = filter
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun loadDashboardData() {
-        viewModelScope.launch {
+        dashboardJob?.cancel()
+        dashboardJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                // Consultamos exclusivamente los viajes reales desde Room (userId = 1)
-                tripDao.getTripsByUser(1L).collect { trips ->
-                    val activeTrip = selectActiveOrUpcomingTrip(trips)
-
-                    if (activeTrip != null) {
-                        expenseDao.getExpensesByTrip(activeTrip.id).collect { expenses ->
-                            processTripAndExpenses(activeTrip, expenses)
-                        }
-                    } else {
-                        // Estado vacío: no hay viajes reales en la base de datos
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                activeTrip = null,
-                                activeTripExpenses = emptyList(),
-                                totalSpent = 0.0,
-                                budgetLimit = 0.0,
-                                dailyStats = emptyList(),
-                            )
+                // Consultamos exclusivamente los viajes y gastos del usuario activo en sesión
+                sessionManager.activeUserId
+                    .flatMapLatest { userId ->
+                        if (userId <= 0L) {
+                            flowOf(null to emptyList<ExpenseEntity>())
+                        } else {
+                            tripDao.getTripsByUser(userId).flatMapLatest { trips ->
+                                val activeTrip = selectActiveOrUpcomingTrip(trips)
+                                if (activeTrip == null) {
+                                    flowOf(null to emptyList())
+                                } else {
+                                    expenseDao.getExpensesByTrip(activeTrip.id).map { expenses ->
+                                        activeTrip to expenses
+                                    }
+                                }
+                            }
                         }
                     }
-                }
+                    .combine(selectedTimeRange) { (activeTrip, expenses), range ->
+                        Triple(activeTrip, expenses, range)
+                    }
+                    .collect { (activeTrip, expenses, range) ->
+                        if (activeTrip != null) {
+                            processTripAndExpenses(activeTrip, expenses, range)
+                        } else {
+                            // Estado vacío: el usuario no tiene viajes propios registrados
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    activeTrip = null,
+                                    activeTripExpenses = emptyList(),
+                                    totalSpent = 0.0,
+                                    budgetLimit = 0.0,
+                                    currency = "USD",
+                                    daysRemaining = 0,
+                                    isOverBudget = false,
+                                    selectedTimeRange = range,
+                                    dailyStats = emptyList(),
+                                    errorMessage = null,
+                                )
+                            }
+                        }
+                    }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -78,12 +114,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun processTripAndExpenses(trip: TripEntity, expenses: List<ExpenseEntity>) {
+    private fun processTripAndExpenses(
+        trip: TripEntity,
+        expenses: List<ExpenseEntity>,
+        range: TimeRangeFilter
+    ) {
         val totalSpent = expenses.sumOf { it.amount }
         val budgetLimit = trip.budgetLimit
         val daysRemaining = calculateDaysRemaining(trip.endDate)
         val isOver = (totalSpent > budgetLimit) && (budgetLimit > 0)
-        val stats = calculateDailyStats(expenses, _uiState.value.selectedTimeRange)
+        val stats = calculateDailyStats(expenses, range)
 
         _uiState.update {
             it.copy(
@@ -95,6 +135,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 currency = trip.currency.ifBlank { "USD" },
                 daysRemaining = daysRemaining,
                 isOverBudget = isOver,
+                selectedTimeRange = range,
                 dailyStats = stats,
                 errorMessage = null,
             )
@@ -149,17 +190,27 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         range: TimeRangeFilter
     ): List<DailyExpenseStat> {
         val today = LocalDate.now()
-        val numDays = if (range == TimeRangeFilter.WEEK) 7 else 30
-        val startDate = today.minusDays((numDays - 1).toLong())
+        val fullDateFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
-        val dayFormatter = DateTimeFormatter.ofPattern("EEE", Locale("es", "ES"))
-        val fullDateFormatter = DateTimeFormatter.ISO_DATE
-
-        val expensesByDay = mutableMapOf<String, Double>()
+        // Agrupamos gastos por fecha normalizada (soporta ISO yyyy-MM-dd, dd/MM/yyyy y millis)
+        val expensesByDay = mutableMapOf<LocalDate, Double>()
         for (expense in expenses) {
-            val expDate = expense.date.take(10)
-            if (expDate.isNotBlank()) {
-                expensesByDay[expDate] = (expensesByDay[expDate] ?: 0.0) + expense.amount
+            val parsedDate = parseExpenseDate(expense.date)
+                ?: Instant.ofEpochMilli(expense.createdAt)
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDate()
+            expensesByDay[parsedDate] = (expensesByDay[parsedDate] ?: 0.0) + expense.amount
+        }
+
+        val (startDate, numDays) = when (range) {
+            TimeRangeFilter.WEEK -> {
+                // Semana calendario fija en orden: Domingo -> Sábado
+                val sunday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+                sunday to 7
+            }
+            TimeRangeFilter.MONTH -> {
+                val yearMonth = YearMonth.from(today)
+                yearMonth.atDay(1) to yearMonth.lengthOfMonth()
             }
         }
 
@@ -168,11 +219,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             val date = startDate.plusDays(i.toLong())
             val dateKey = date.format(fullDateFormatter)
             val label = if (range == TimeRangeFilter.WEEK) {
-                date.format(dayFormatter).replaceFirstChar { it.uppercase() }
+                shortDayLabel(date.dayOfWeek)
             } else {
                 date.dayOfMonth.toString()
             }
-            val amount = expensesByDay[dateKey] ?: 0.0
+            val amount = expensesByDay[date] ?: 0.0
             result.add(
                 DailyExpenseStat(
                     dayLabel = label,
@@ -182,5 +233,43 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         return result
+    }
+
+    private fun shortDayLabel(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
+        DayOfWeek.SUNDAY -> "Dom"
+        DayOfWeek.MONDAY -> "Lun"
+        DayOfWeek.TUESDAY -> "Mar"
+        DayOfWeek.WEDNESDAY -> "Mié"
+        DayOfWeek.THURSDAY -> "Jue"
+        DayOfWeek.FRIDAY -> "Vie"
+        DayOfWeek.SATURDAY -> "Sáb"
+    }
+
+    private fun parseExpenseDate(rawDate: String): LocalDate? {
+        val trimmed = rawDate.trim()
+        if (trimmed.isBlank()) return null
+
+        trimmed.toLongOrNull()?.let { millis ->
+            return try {
+                Instant.ofEpochMilli(millis)
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDate()
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        if (trimmed.length >= 10 && trimmed[4] == '-' && trimmed[7] == '-') {
+            try {
+                return LocalDate.parse(trimmed.take(10), DateTimeFormatter.ISO_LOCAL_DATE)
+            } catch (_: Exception) {
+            }
+        }
+
+        return try {
+            LocalDate.parse(trimmed, DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        } catch (_: Exception) {
+            null
+        }
     }
 }

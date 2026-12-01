@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tripflow.android.data.local.TripFlowDatabase
 import com.tripflow.android.data.local.entity.TripEntity
+import com.tripflow.android.data.session.UserSessionManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -50,9 +51,16 @@ class TripsViewModel(application: Application) : AndroidViewModel(application) {
     private val database = TripFlowDatabase.getDatabase(application)
     private val tripDao = database.tripDao()
     private val expenseDao = database.expenseDao()
+    private val userDao = database.userDao()
+    private val sessionManager = UserSessionManager.getInstance(application)
 
-    private val _userId = MutableStateFlow<Long?>(null)
-    val userId: StateFlow<Long?> = _userId.asStateFlow()
+    val userId: StateFlow<Long?> = sessionManager.activeUserId
+        .map { uid -> uid.takeIf { it > 0L } }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            sessionManager.activeUserId.value.takeIf { it > 0L }
+        )
 
     private val _selectedFilter = MutableStateFlow(TripFilter.ALL)
     val selectedFilter: StateFlow<TripFilter> = _selectedFilter.asStateFlow()
@@ -73,36 +81,32 @@ class TripsViewModel(application: Application) : AndroidViewModel(application) {
 
     private var searchJob: Job? = null
 
-    init {
-        viewModelScope.launch {
-            val id = TripSessionManager.getActiveUserId(application)
-            _userId.value = id
-        }
-    }
-
     /**
      * Flujo de viajes del usuario activo junto con cálculo reactivo de gastos y estados
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val trips: StateFlow<List<TripItemUiModel>> = _userId
-        .filterNotNull()
+    val trips: StateFlow<List<TripItemUiModel>> = sessionManager.activeUserId
         .flatMapLatest { uid ->
-            tripDao.getTripsByUser(uid).flatMapLatest { tripsList ->
-                if (tripsList.isEmpty()) {
-                    flowOf(emptyList())
-                } else {
-                    // Para cada viaje, combinamos sus gastos en tiempo real
-                    val flows = tripsList.map { trip ->
-                        expenseDao.getExpensesByTrip(trip.id).map { expenses ->
-                            val spent = expenses.sumOf { it.amount }
-                            mapToUiModel(trip, spent)
+            if (uid <= 0L) {
+                flowOf(emptyList())
+            } else {
+                tripDao.getTripsByUser(uid).flatMapLatest { tripsList ->
+                    if (tripsList.isEmpty()) {
+                        flowOf(emptyList())
+                    } else {
+                        // Para cada viaje, combinamos sus gastos en tiempo real
+                        val flows = tripsList.map { trip ->
+                            expenseDao.getExpensesByTrip(trip.id).map { expenses ->
+                                val spent = expenses.sumOf { it.amount }
+                                mapToUiModel(trip, spent)
+                            }
                         }
+                        combine(flows) { array -> array.toList() }
                     }
-                    combine(flows) { array -> array.toList() }
                 }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /**
      * Lista filtrada de viajes según el chip seleccionado
@@ -215,9 +219,15 @@ class TripsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _saveState.value = NewTripSaveState.Loading
             try {
-                val currentUid = _userId.value ?: TripSessionManager.getActiveUserId(getApplication())
+                val currentUid = sessionManager.activeUserId.value
+                val activeUser = if (currentUid > 0L) userDao.getUserById(currentUid) else null
+                if (activeUser == null) {
+                    _saveState.value = NewTripSaveState.Error("Debes iniciar sesión para registrar un viaje.")
+                    return@launch
+                }
+
                 val newTrip = TripEntity(
-                    userId = currentUid,
+                    userId = activeUser.id,
                     destination = trimmedDest,
                     startDate = startDate,
                     endDate = endDate,
