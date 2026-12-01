@@ -159,6 +159,7 @@ fun AppNavigation(
                 NewExpenseScreen(
                     onNavigateBack = { navController.popBackStack() },
                     trips = trips,
+                    expenses = expenses,
                     onSaveExpense = expensesViewModel::addExpense
                 )
             }

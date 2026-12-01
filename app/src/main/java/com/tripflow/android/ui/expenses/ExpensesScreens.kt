@@ -86,6 +86,7 @@ import coil.compose.AsyncImage
 import com.tripflow.android.data.local.entity.TripEntity
 import com.tripflow.android.data.model.Expense
 import com.tripflow.android.ui.theme.BrandPrimary
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -254,7 +255,8 @@ private fun DetailLine(label: String, value: String) {
 fun NewExpenseScreen(
     onNavigateBack: () -> Unit,
     trips: List<TripEntity> = emptyList(),
-    budgetRemaining: Double = 100.0,
+    expenses: List<Expense> = emptyList(),
+    budgetRemaining: Double? = null,
     onSaveExpense: (Expense) -> Unit = {}
 ) {
     var selectedTrip by remember { mutableStateOf<TripEntity?>(null) }
@@ -392,19 +394,30 @@ fun NewExpenseScreen(
             )
             Spacer(Modifier.height(14.dp))
             val dateIso = selectedDate?.toString() ?: LocalDate.now().toString()
+            val parsedAmount = amount.trim().toDoubleOrNull()
             Button(
                 onClick = {
                     selectedTrip?.let { trip ->
-                        val overdraft = amount.toDoubleOrNull()?.let { it > budgetRemaining } == true
+                        val expenseAmount = parsedAmount ?: return@let
+                        val overdraft = isExpenseOverBudget(
+                            expenseAmount = expenseAmount,
+                            trip = trip,
+                            expenses = expenses,
+                            budgetRemainingOverride = budgetRemaining
+                        )
                         if (overdraft) {
                             showOverdraft = true
                         } else {
-                            onSaveExpense(createExpense(description, amount, category, dateIso, receiptUri, trip.id))
+                            onSaveExpense(createExpense(description, amount.trim(), category, dateIso, receiptUri, trip.id))
                             onNavigateBack()
                         }
                     }
                 },
-                enabled = selectedTrip != null && description.isNotBlank() && amount.toDoubleOrNull() != null,
+                enabled = selectedTrip != null &&
+                    description.isNotBlank() &&
+                    parsedAmount != null &&
+                    parsedAmount > 0.0 &&
+                    parsedAmount.isFinite(),
                 modifier = Modifier.fillMaxWidth().height(60.dp),
                 shape = RoundedCornerShape(8.dp)
             ) {
@@ -433,7 +446,7 @@ fun NewExpenseScreen(
                 TextButton(onClick = {
                     selectedTrip?.let { trip ->
                         showOverdraft = false
-                        onSaveExpense(createExpense(description, amount, category, dateIso, receiptUri, trip.id))
+                        onSaveExpense(createExpense(description, amount.trim(), category, dateIso, receiptUri, trip.id))
                         onNavigateBack()
                     }
                 }) { Text("Registrar", color = DestructiveRed) }
@@ -502,6 +515,34 @@ private fun createExpense(
     receiptUrl = receiptUri?.toString(),
     createdAt = date
 )
+
+/**
+ * Determina si un nuevo gasto supera el presupuesto disponible del viaje seleccionado.
+ * Usa BigDecimal para evitar falsos positivos por redondeo binario en sumas decimales.
+ */
+internal fun isExpenseOverBudget(
+    expenseAmount: Double,
+    trip: TripEntity,
+    expenses: List<Expense>,
+    budgetRemainingOverride: Double? = null
+): Boolean {
+    if (!expenseAmount.isFinite() || expenseAmount <= 0.0) return false
+    val amountDecimal = BigDecimal.valueOf(expenseAmount)
+
+    if (budgetRemainingOverride != null) {
+        if (!budgetRemainingOverride.isFinite()) return false
+        return amountDecimal > BigDecimal.valueOf(budgetRemainingOverride)
+    }
+
+    if (trip.budgetLimit <= 0.0) return false
+    val spent = expenses
+        .asSequence()
+        .filter { it.tripId == trip.id.toString() }
+        .fold(BigDecimal.ZERO) { acc, expense ->
+            acc.add(BigDecimal.valueOf(expense.amount))
+        }
+    return spent.add(amountDecimal) > BigDecimal.valueOf(trip.budgetLimit)
+}
 
 private fun categoryFor(label: String) =
     ExpenseCategory.entries.firstOrNull { it.label.equals(label, ignoreCase = true) } ?: ExpenseCategory.OTHER
