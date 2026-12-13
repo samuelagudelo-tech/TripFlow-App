@@ -232,19 +232,26 @@ fun TripFlowPrimaryButton(
  */
 @Composable
 fun TripFlowPromoCard(modifier: Modifier = Modifier) {
+    val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val subtitleColor = if (contentColor == Color.White) {
+        Color.White.copy(alpha = 0.9f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.primaryContainer)
-            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+            .border(1.dp, contentColor.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = Icons.Rounded.AccountBalanceWallet,
             contentDescription = null,
-            tint = BrandPrimary,
+            tint = contentColor,
             modifier = Modifier.size(26.dp)
         )
         Spacer(modifier = Modifier.width(12.dp))
@@ -253,13 +260,13 @@ fun TripFlowPromoCard(modifier: Modifier = Modifier) {
                 text = "Viaja más, preocúpate menos",
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.primary
+                color = contentColor
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "Planea tus viajes y cuida tus gastos en un solo lugar.",
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = subtitleColor
             )
         }
     }
