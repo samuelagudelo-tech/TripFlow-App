@@ -7,35 +7,49 @@ Este proyecto es la evolución nativa de TripFlow Web, implementado bajo una arq
 ---
 
 ## 🛠️ Stack Tecnológico
-* **Lenguaje:** Kotlin 2.0+
-* **UI Toolkit:** Jetpack Compose + Material 3
+* **Lenguaje:** Kotlin 2.0+ (JVM 17)
+* **UI Toolkit:** Jetpack Compose + Material 3 (con soporte de modo oscuro dinámico)
 * **Arquitectura:** MVVM + Clean Architecture modular
 * **Navegación:** Navigation Compose (Bottom Navigation Bar)
+* **Persistencia Local:** Room Database (`TripFlowDatabase`, DAOs y Entities con KSP) + `SharedPreferences` (sesión y preferencias de usuario)
 * **Backend & Autenticación:** Supabase Kotlin SDK (Auth, PostgREST, Storage)
 * **Carga de Imágenes:** Coil Compose
 * **API Externa:** OpenStreetMap Nominatim (Búsqueda de destinos)
+* **Pruebas:** JUnit 4, Mockito, Coroutines Test y Compose UI Tests
+
+---
+
+## ⚙️ Requisitos y Ejecución
+* **Android Studio** (con soporte para Gradle 8.9 y JDK 17)
+* **Android SDK:** `compileSdk = 35`, `minSdk = 26`, `targetSdk = 35`
+* **Ejecución:** Clonar el repositorio, cambiar a la rama `develop`, esperar a que finalice el *Gradle Sync* y ejecutar el módulo `app` en un emulador o dispositivo físico.
 
 ---
 
 ## 📂 Estructura del Proyecto
 
 ```text
-TripFlow-Android/
-├── AGENTS.md                  # Contexto y directrices para Antigravity (AGY)
+TripFlow-App/
+├── AGENTS.md                        # Contexto y directrices para Antigravity (AGY)
 ├── docs/
-│   └── UI_SPECIFICATION.md    # Especificación visual completa extraída de TripFlow Web
+│   ├── UI_SPECIFICATION.md          # Especificación visual completa extraída de TripFlow Web
+│   └── Informe_Pruebas.md           # Informe y evidencias de pruebas
 ├── app/
 │   └── src/main/java/com/tripflow/android/
-│       ├── data/              # Modelos de datos y cliente de Supabase
-│       │   ├── model/
-│       │   └── supabase/
-│       └── ui/                # Capa de presentación modular
-│           ├── theme/         # Colores magenta, tipografía y tema Material 3
-│           ├── navigation/    # Rutas y barra de navegación inferior
-│           ├── auth/          # Módulo de Login y Registro (Figma)
-│           ├── dashboard/     # Métricas, gráfica y Speed Dial FAB
-│           ├── trips/         # Listado y creación de viajes
-│           └── expenses/      # Registro de tickets, fotos y categorías
+│       ├── data/                    # Capa de datos local y remota
+│       │   ├── local/               # Room Database (TripFlowDatabase, dao/, entity/)
+│       │   ├── model/               # Modelos de dominio (User, Trip, Expense)
+│       │   ├── preferences/         # Gestión de preferencias (UserPreferencesManager)
+│       │   ├── session/             # Gestión de sesión local (UserSessionManager)
+│       │   └── supabase/            # Cliente de Supabase
+│       └── ui/                      # Capa de presentación modular
+│           ├── theme/               # Colores magenta, tipografía y tema Material 3
+│           ├── navigation/          # Rutas y barra de navegación inferior
+│           ├── auth/                # Módulo de Login y Registro
+│           ├── dashboard/           # Métricas, gráfica y Speed Dial FAB
+│           ├── trips/               # Listado y creación de viajes
+│           ├── expenses/            # Registro de tickets, fotos y categorías
+│           └── preferences/         # Ajustes de usuario, modo oscuro y cierre de sesión
 ```
 
 ---
@@ -48,5 +62,6 @@ TripFlow-Android/
    * `feature/trips`
    * `feature/expenses`
    * `feature/dashboard`
-3. Realizar commits siguiendo **Conventional Commits** (`feat:`, `fix:`, `ui:`).
+   * `feature/preferences`
+3. Realizar commits siguiendo **Conventional Commits** (`feat:`, `fix:`, `ui:`, `docs:`, `test:`).
 4. Abrir un Pull Request hacia la rama `develop`.
