@@ -56,6 +56,7 @@ fun DashboardScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var isSpeedDialOpen by remember { mutableStateOf(false) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -79,15 +80,16 @@ fun DashboardScreen(
                 DashboardEmptyState(
                     paddingValues = paddingValues,
                     onNewTripClick = onNavigateToNewTrip,
-                    onLogout = onLogout
+                    onLogout = { showLogoutDialog = true }
                 )
             } else {
                 // Contenido principal del Dashboard con datos reales de Room
                 DashboardContent(
                     paddingValues = paddingValues,
                     uiState = uiState,
+                    onTripSelected = { viewModel.selectTrip(it) },
                     onTimeRangeSelected = { viewModel.setTimeRange(it) },
-                    onLogout = onLogout
+                    onLogout = { showLogoutDialog = true }
                 )
             }
         }
@@ -122,6 +124,54 @@ fun DashboardScreen(
                 .padding(end = 16.dp, bottom = 16.dp)
         )
     }
+
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.ExitToApp,
+                    contentDescription = null,
+                    tint = DestructiveRed
+                )
+            },
+            title = {
+                Text(
+                    text = "Cerrar sesión",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Deseas cerrar tu sesión actual en TripFlow?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutDialog = false
+                        onLogout()
+                    }
+                ) {
+                    Text(
+                        text = "Cerrar sesión",
+                        color = DestructiveRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutDialog = false }) {
+                    Text(
+                        text = "Cancelar",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        )
+    }
 }
 
 /**
@@ -131,6 +181,7 @@ fun DashboardScreen(
 private fun DashboardContent(
     paddingValues: PaddingValues,
     uiState: DashboardUiState,
+    onTripSelected: (Long) -> Unit,
     onTimeRangeSelected: (TimeRangeFilter) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -147,11 +198,13 @@ private fun DashboardContent(
         // Encabezado con botón de cerrar sesión
         DashboardHeader(onLogout = onLogout)
 
-        // Tarjeta de Viaje Activo
+        // Tarjeta de Viaje Activo con selector rápido si hay múltiples viajes
         uiState.activeTrip?.let { trip ->
             ActiveTripCard(
                 trip = trip,
-                daysRemaining = uiState.daysRemaining
+                availableTrips = uiState.availableTrips,
+                daysRemaining = uiState.daysRemaining,
+                onTripSelected = onTripSelected
             )
         }
 
@@ -159,7 +212,10 @@ private fun DashboardContent(
         BudgetCard(
             totalSpent = uiState.totalSpent,
             budgetLimit = uiState.budgetLimit,
-            currency = uiState.currency
+            currency = uiState.currency,
+            dailyBudgetAllowance = uiState.dailyBudgetAllowance,
+            isNearBudgetLimit = uiState.isNearBudgetLimit,
+            overdraftAlertsEnabled = uiState.overdraftAlertsEnabled
         )
 
         // Gráfica de Gastos
@@ -169,6 +225,15 @@ private fun DashboardContent(
             currency = uiState.currency,
             onRangeSelected = onTimeRangeSelected
         )
+
+        // Resumen compacto por categoría de gasto
+        if (uiState.categoryBreakdown.isNotEmpty()) {
+            CategoryBreakdownCard(
+                categories = uiState.categoryBreakdown,
+                expensesCount = uiState.activeTripExpenses.size,
+                currency = uiState.currency
+            )
+        }
 
         Spacer(modifier = Modifier.height(72.dp))
     }
@@ -212,15 +277,19 @@ private fun DashboardHeader(onLogout: () -> Unit) {
 }
 
 /**
- * Tarjeta del Viaje Activo
+ * Tarjeta del Viaje Activo (con selector rápido cuando el usuario tiene más de un viaje)
  */
 @Composable
 private fun ActiveTripCard(
     trip: TripEntity,
-    daysRemaining: Long
+    availableTrips: List<TripEntity>,
+    daysRemaining: Long,
+    onTripSelected: (Long) -> Unit
 ) {
     val statusInfo = getTripStatusInfo(trip.startDate, trip.endDate)
     val formattedDates = formatTripDates(trip.startDate, trip.endDate)
+    val hasMultipleTrips = availableTrips.size > 1
+    var isTripMenuExpanded by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
@@ -239,33 +308,98 @@ private fun ActiveTripCard(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Fila superior: Destino + Badge de Estado
+            // Fila superior: Destino (con selector desplegable si hay > 1 viaje) + Badge de Estado
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocationOn,
-                        contentDescription = "Ubicación",
-                        tint = BrandPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Text(
-                        text = trip.destination,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Box(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (hasMultipleTrips) {
+                                    Modifier.clickable { isTripMenuExpanded = true }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocationOn,
+                            contentDescription = "Ubicación",
+                            tint = BrandPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Text(
+                            text = trip.destination,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (hasMultipleTrips) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Cambiar viaje",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = isTripMenuExpanded,
+                        onDismissRequest = { isTripMenuExpanded = false }
+                    ) {
+                        availableTrips.forEach { option ->
+                            val isCurrent = option.id == trip.id
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = option.destination,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isCurrent) BrandPrimary else MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = formatTripDates(option.startDate, option.endDate),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                trailingIcon = if (isCurrent) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Viaje seleccionado",
+                                            tint = BrandPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    isTripMenuExpanded = false
+                                    onTripSelected(option.id)
+                                }
+                            )
+                        }
+                    }
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 // Badge de estado
                 Surface(
@@ -310,9 +444,16 @@ private fun ActiveTripCard(
                     )
                 }
 
+                val isFinished = statusInfo.label == "Finalizado"
+                val daysBadgeText = when {
+                    isFinished -> "Finalizado"
+                    daysRemaining > 0 -> "$daysRemaining días rest."
+                    else -> "Último día"
+                }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = BrandLight
+                    color = if (isFinished) StatusFinishedBg else BrandLight
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -322,13 +463,13 @@ private fun ActiveTripCard(
                         Icon(
                             imageVector = Icons.Rounded.Schedule,
                             contentDescription = "Días restantes",
-                            tint = BrandPrimary,
+                            tint = if (isFinished) StatusFinishedText else BrandPrimary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (daysRemaining > 0) "$daysRemaining días rest." else "Último día",
+                            text = daysBadgeText,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = BrandPrimary,
+                                color = if (isFinished) StatusFinishedText else BrandPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                         )
@@ -339,18 +480,30 @@ private fun ActiveTripCard(
     }
 }
 
+private val WarningAmber = Color(0xFFD97706)
+private val WarningAmberLight = Color(0xFFFEF3C7)
+
 /**
- * Tarjeta de Presupuesto Consumido con Barra de Progreso
+ * Tarjeta de Presupuesto Consumido con Barra de Progreso, alerta preventiva y ritmo diario
  */
 @Composable
 private fun BudgetCard(
     totalSpent: Double,
     budgetLimit: Double,
-    currency: String
+    currency: String,
+    dailyBudgetAllowance: Double?,
+    isNearBudgetLimit: Boolean,
+    overdraftAlertsEnabled: Boolean,
 ) {
-    val progress = if (budgetLimit > 0) {
+    val targetProgress = if (budgetLimit > 0) {
         (totalSpent / budgetLimit).toFloat().coerceIn(0f, 1f)
     } else 0f
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 450),
+        label = "budgetProgress"
+    )
 
     val progressPercent = if (budgetLimit > 0) {
         ((totalSpent / budgetLimit) * 100).toInt()
@@ -358,6 +511,17 @@ private fun BudgetCard(
 
     val remaining = budgetLimit - totalSpent
     val isOver = (totalSpent > budgetLimit) && (budgetLimit > 0)
+
+    val accentColor = when {
+        isOver -> DestructiveRed
+        isNearBudgetLimit -> WarningAmber
+        else -> BrandPrimary
+    }
+    val trackColor = when {
+        isOver -> DestructiveLight
+        isNearBudgetLimit -> WarningAmberLight
+        else -> BrandLight
+    }
 
     Card(
         modifier = Modifier
@@ -374,7 +538,7 @@ private fun BudgetCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -394,21 +558,55 @@ private fun BudgetCard(
                     text = "$progressPercent%",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        color = if (isOver) DestructiveRed else BrandPrimary
+                        color = accentColor
                     )
                 )
             }
 
-            // Barra de progreso interactiva
+            // Barra de progreso animada
             LinearProgressIndicator(
-                progress = { progress },
+                progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(10.dp)
                     .clip(RoundedCornerShape(5.dp)),
-                color = if (isOver) DestructiveRed else BrandPrimary,
-                trackColor = if (isOver) DestructiveLight else BrandLight
+                color = accentColor,
+                trackColor = trackColor
             )
+
+            // Aviso sutil preventivo o de sobregiro (respetando preferencia de alertas)
+            if (overdraftAlertsEnabled && (isOver || isNearBudgetLimit)) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isOver) DestructiveLight else WarningAmberLight
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = if (isOver) DestructiveRed else WarningAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isOver) {
+                                "Superaste el límite de presupuesto de este viaje"
+                            } else {
+                                "Cerca del límite de presupuesto ($progressPercent% usado)"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (isOver) DestructiveRed else WarningAmber,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                    }
+                }
+            }
 
             // Valores de dinero: Gastado / Límite
             Row(
@@ -448,29 +646,54 @@ private fun BudgetCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, thickness = 1.dp)
 
             // Indicador de disponible o sobregiro
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isOver) "Monto Excedido" else "Saldo Disponible",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        color = if (isOver) DestructiveRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isOver) "Monto Excedido" else "Saldo Disponible",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = if (isOver) DestructiveRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
                     )
-                )
-                Text(
-                    text = if (isOver) {
-                        String.format(Locale.US, "+$%,.2f %s", totalSpent - budgetLimit, currency)
-                    } else {
-                        String.format(Locale.US, "$%,.2f %s", remaining.coerceAtLeast(0.0), currency)
-                    },
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = if (isOver) DestructiveRed else StatusActiveText
+                    Text(
+                        text = if (isOver) {
+                            String.format(Locale.US, "+$%,.2f %s", totalSpent - budgetLimit, currency)
+                        } else {
+                            String.format(Locale.US, "$%,.2f %s", remaining.coerceAtLeast(0.0), currency)
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = if (isOver) DestructiveRed else StatusActiveText
+                        )
                     )
-                )
+                }
+
+                // Ritmo diario sugerido cuando el viaje está activo/próximo y no está en sobregiro
+                if (!isOver && dailyBudgetAllowance != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Presupuesto diario sugerido",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                        Text(
+                            text = String.format(Locale.US, "$%,.2f %s/día", dailyBudgetAllowance, currency),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                    }
+                }
             }
         }
     }
@@ -563,7 +786,8 @@ private fun ExpensesChartCard(
                 }
             }
 
-            // Tooltip si hay una barra seleccionada
+            // Tooltip si hay una barra seleccionada o aviso si el periodo no tiene gastos
+            val hasAnyExpensesInRange = dailyStats.any { it.amount > 0.0 }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -587,7 +811,11 @@ private fun ExpensesChartCard(
                     }
                 } else {
                     Text(
-                        text = "Toca una barra para ver detalles",
+                        text = if (hasAnyExpensesInRange) {
+                            "Toca una barra para ver detalles"
+                        } else {
+                            "Sin gastos registrados en este periodo"
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
@@ -596,11 +824,11 @@ private fun ExpensesChartCard(
                 }
             }
 
-            // Área de Barras
+            // Área de Barras con animación suave e indicador del día actual
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(160.dp)
+                    .height(168.dp)
                     .then(
                         if (selectedRange == TimeRangeFilter.MONTH) Modifier.horizontalScroll(scrollState)
                         else Modifier
@@ -610,11 +838,16 @@ private fun ExpensesChartCard(
             ) {
                 dailyStats.forEachIndexed { index, stat ->
                     val isSelected = selectedBarIndex == index
-                    val heightFraction = if (stat.amount > 0.0) {
+                    val targetHeightFraction = if (stat.amount > 0.0) {
                         (stat.amount / maxAmount).toFloat().coerceIn(0.12f, 1f)
                     } else {
                         0.04f
                     }
+                    val animatedHeightFraction by animateFloatAsState(
+                        targetValue = targetHeightFraction,
+                        animationSpec = tween(durationMillis = 350),
+                        label = "barHeight_$index"
+                    )
                     val itemModifier = if (selectedRange == TimeRangeFilter.WEEK) {
                         Modifier.weight(1f)
                     } else {
@@ -632,7 +865,7 @@ private fun ExpensesChartCard(
                                 selectedBarIndex = if (selectedBarIndex == index) null else index
                             }
                     ) {
-                        // Barra
+                        // Barra animada
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -642,7 +875,7 @@ private fun ExpensesChartCard(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(if (isSelected) 0.85f else 0.7f)
-                                    .fillMaxHeight(heightFraction)
+                                    .fillMaxHeight(animatedHeightFraction)
                                     .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
                                     .background(
                                         when {
@@ -661,15 +894,209 @@ private fun ExpensesChartCard(
                             text = stat.dayLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
-                                fontWeight = if (isSelected || stat.amount > 0) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) BrandPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                fontWeight = if (isSelected || stat.isToday || stat.amount > 0) FontWeight.Bold else FontWeight.Normal,
+                                color = when {
+                                    isSelected || stat.isToday -> BrandPrimary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             ),
                             maxLines = 1
+                        )
+
+                        // Punto sutil indicador del día de hoy
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 3.dp)
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(if (stat.isToday) BrandPrimary else Color.Transparent)
                         )
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Tarjeta compacta de desglose de gastos por categoría con barra segmentada
+ */
+@Composable
+private fun CategoryBreakdownCard(
+    categories: List<CategoryExpenseSummary>,
+    expensesCount: Int,
+    currency: String,
+) {
+    var showAll by remember(categories) { mutableStateOf(false) }
+    val visibleCategories = if (showAll || categories.size <= 4) categories else categories.take(4)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 2.dp,
+                shape = RoundedCornerShape(16.dp),
+                spotColor = Color.Black.copy(alpha = 0.05f)
+            ),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Encabezado
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Gastos por Categoría",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                )
+                Text(
+                    text = if (expensesCount == 1) "1 gasto" else "$expensesCount gastos",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Barra segmentada proporcional
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp)),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                categories.forEach { item ->
+                    val style = categoryVisualStyle(item.category)
+                    Box(
+                        modifier = Modifier
+                            .weight(item.percentage.coerceAtLeast(0.02f))
+                            .fillMaxHeight()
+                            .background(style.accentColor)
+                    )
+                }
+            }
+
+            // Filas de categorías
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                visibleCategories.forEach { item ->
+                    val style = categoryVisualStyle(item.category)
+                    val percentInt = (item.percentage * 100).toInt().coerceAtLeast(1)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(style.backgroundColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = style.icon,
+                                contentDescription = item.category,
+                                tint = style.accentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.category,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$percentInt% del total",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Text(
+                            text = String.format(Locale.US, "$%,.2f %s", item.amount, currency),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (categories.size > 4) {
+                TextButton(
+                    onClick = { showAll = !showAll },
+                    modifier = Modifier.align(Alignment.End),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (showAll) "Ver menos" else "Ver todas (${categories.size})",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = BrandPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class CategoryVisualStyle(
+    val icon: ImageVector,
+    val backgroundColor: Color,
+    val accentColor: Color,
+)
+
+private fun categoryVisualStyle(category: String): CategoryVisualStyle {
+    return when (category.trim().lowercase(Locale.ROOT)) {
+        "alimentación", "alimentacion", "comida" -> CategoryVisualStyle(
+            icon = Icons.Rounded.Restaurant,
+            backgroundColor = CatFoodBg,
+            accentColor = CatFoodText,
+        )
+        "transporte" -> CategoryVisualStyle(
+            icon = Icons.Rounded.DirectionsBus,
+            backgroundColor = CatTransportBg,
+            accentColor = CatTransportText,
+        )
+        "alojamiento", "hospedaje" -> CategoryVisualStyle(
+            icon = Icons.Rounded.Bed,
+            backgroundColor = CatLodgingBg,
+            accentColor = CatLodgingText,
+        )
+        "entretenimiento", "actividades" -> CategoryVisualStyle(
+            icon = Icons.Rounded.ConfirmationNumber,
+            backgroundColor = CatEntertainmentBg,
+            accentColor = CatEntertainmentText,
+        )
+        "vuelos", "vuelo" -> CategoryVisualStyle(
+            icon = Icons.Rounded.Flight,
+            backgroundColor = CatFlightsBg,
+            accentColor = CatFlightsText,
+        )
+        else -> CategoryVisualStyle(
+            icon = Icons.Rounded.MoreHoriz,
+            backgroundColor = CatOtherBg,
+            accentColor = CatOtherText,
+        )
     }
 }
 
