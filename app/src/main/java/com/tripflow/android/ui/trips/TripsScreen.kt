@@ -50,12 +50,19 @@ fun TripsScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onNavigateToNewTrip,
+                shape = CircleShape,
                 containerColor = BrandPrimary,
                 contentColor = Color.White,
-                shape = CircleShape,
-                elevation = FloatingActionButtonDefaults.elevation(4.dp)
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+                modifier = Modifier
+                    .padding(end = 4.dp, bottom = 12.dp)
+                    .size(56.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Nuevo Viaje")
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Nuevo Viaje",
+                    modifier = Modifier.size(28.dp)
+                )
             }
         }
     ) { padding ->

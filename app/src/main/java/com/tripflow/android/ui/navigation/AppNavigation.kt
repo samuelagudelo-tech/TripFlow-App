@@ -1,16 +1,29 @@
 package com.tripflow.android.ui.navigation
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tripflow.android.R
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -49,6 +62,38 @@ fun AppNavigation(
     )
 
     Scaffold(
+        topBar = {
+            if (showBottomBar) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "tripflow",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            letterSpacing = (-0.5).sp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Image(
+                            painter = painterResource(id = R.drawable.icon),
+                            contentDescription = "TripFlow Logo",
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+        },
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar(
@@ -99,6 +144,7 @@ fun AppNavigation(
             composable(Screen.Login.route) {
                 LoginScreen(
                     onNavigateToRegister = { navController.navigate(Screen.Register.route) },
+                    onNavigateToForgotPassword = { navController.navigate(Screen.ForgotPassword.route) },
                     onLoginSuccess = {
                         navController.navigate(Screen.Dashboard.route) {
                             popUpTo(Screen.Login.route) { inclusive = true }
@@ -114,6 +160,11 @@ fun AppNavigation(
                             popUpTo(Screen.Register.route) { inclusive = true }
                         }
                     }
+                )
+            }
+            composable(Screen.ForgotPassword.route) {
+                com.tripflow.android.ui.auth.ForgotPasswordScreen(
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 
@@ -151,6 +202,10 @@ fun AppNavigation(
             composable(Screen.Expenses.route) {
                 ExpensesScreen(
                     onNavigateToNewExpense = { navController.navigate(Screen.NewExpense.route) },
+                    onNavigateToEditExpense = { expense ->
+                        navController.navigate(Screen.EditExpense.createRoute(expense.id))
+                    },
+                    onDeleteExpense = expensesViewModel::deleteExpense,
                     expenses = expenses,
                     trips = trips
                 )
@@ -161,6 +216,17 @@ fun AppNavigation(
                     trips = trips,
                     expenses = expenses,
                     onSaveExpense = expensesViewModel::addExpense
+                )
+            }
+            composable(Screen.EditExpense.route) { backStackEntry ->
+                val expenseId = backStackEntry.arguments?.getString("expenseId")
+                val expenseToEdit = expenses.firstOrNull { it.id == expenseId }
+                NewExpenseScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    trips = trips,
+                    expenses = expenses,
+                    initialExpense = expenseToEdit,
+                    onSaveExpense = expensesViewModel::updateExpense
                 )
             }
 

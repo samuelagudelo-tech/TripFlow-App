@@ -11,6 +11,7 @@ sealed class Screen(val route: String, val title: String = "", val icon: ImageVe
     // Auth Screens
     object Login : Screen("login", "Iniciar Sesión")
     object Register : Screen("register", "Crear Cuenta")
+    object ForgotPassword : Screen("forgot_password", "Recuperar Contraseña")
 
     // Main BottomNav Screens
     object Dashboard : Screen("dashboard", "Dashboard", Icons.Rounded.Home)
@@ -21,6 +22,9 @@ sealed class Screen(val route: String, val title: String = "", val icon: ImageVe
     // Form Screens
     object NewTrip : Screen("trips/new", "Nuevo Viaje")
     object NewExpense : Screen("expenses/new", "Nuevo Gasto")
+    object EditExpense : Screen("expenses/edit/{expenseId}", "Editar Gasto") {
+        fun createRoute(expenseId: String) = "expenses/edit/$expenseId"
+    }
 }
 
 val bottomNavItems = listOf(

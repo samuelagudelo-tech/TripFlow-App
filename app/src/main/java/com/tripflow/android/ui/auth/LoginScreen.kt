@@ -30,6 +30,7 @@ import com.tripflow.android.ui.theme.TripFlowTheme
 @Composable
 fun LoginScreen(
     onNavigateToRegister: () -> Unit,
+    onNavigateToForgotPassword: () -> Unit = {},
     onLoginSuccess: () -> Unit,
     viewModel: AuthViewModel = viewModel()
 ) {
@@ -138,7 +139,7 @@ fun LoginScreen(
                     fontWeight = FontWeight.Medium,
                     color = BrandPrimary,
                     modifier = Modifier.clickable {
-                        // Acción de recuperación de contraseña
+                        onNavigateToForgotPassword()
                     }
                 )
             }

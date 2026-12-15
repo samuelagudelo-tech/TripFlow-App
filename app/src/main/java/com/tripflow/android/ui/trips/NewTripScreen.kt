@@ -1,6 +1,7 @@
 package com.tripflow.android.ui.trips
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,13 +27,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tripflow.android.R
 import com.tripflow.android.ui.theme.*
 import java.time.Instant
 import java.time.LocalDate
@@ -97,6 +104,15 @@ fun NewTripScreen(
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                },
+                actions = {
+                    Image(
+                        painter = painterResource(id = R.drawable.icon),
+                        contentDescription = "TripFlow Logo",
+                        modifier = Modifier
+                            .padding(end = 16.dp)
+                            .size(28.dp)
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
@@ -364,12 +380,14 @@ fun NewTripScreen(
                     OutlinedTextField(
                         value = budgetInput,
                         onValueChange = { input ->
-                            // Permitir solo números y punto decimal
-                            if (input.isEmpty() || input.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                                budgetInput = input
+                            // Permitir solo números y punto decimal (ignorando comas de formato)
+                            val sanitized = input.replace(",", "")
+                            if (sanitized.isEmpty() || sanitized.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                budgetInput = sanitized
                                 localErrorMessage = null
                             }
                         },
+                        visualTransformation = ThousandsSeparatorVisualTransformation(),
                         placeholder = { Text("0.00", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         leadingIcon = {
                             Icon(
@@ -618,5 +636,59 @@ fun NewTripScreen(
                 )
             )
         }
+    }
+}
+
+/**
+ * Formatea visualmente montos numéricos agregando comas como separadores de miles
+ * sin alterar el valor numérico subyacente ni romper la posición del cursor.
+ */
+internal class ThousandsSeparatorVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        if (raw.isEmpty()) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+
+        val dotIndex = raw.indexOf('.')
+        val integerPart = if (dotIndex >= 0) raw.substring(0, dotIndex) else raw
+        val n = integerPart.length
+
+        val sb = StringBuilder(raw.length + n / 3)
+        val origToTrans = IntArray(raw.length + 1)
+        val transToOrigList = ArrayList<Int>(raw.length + n / 3 + 1)
+
+        for (i in 0 until n) {
+            origToTrans[i] = sb.length
+            sb.append(integerPart[i])
+            transToOrigList.add(i)
+
+            val remaining = n - 1 - i
+            if (remaining > 0 && remaining % 3 == 0) {
+                sb.append(',')
+                transToOrigList.add(i + 1)
+            }
+        }
+
+        for (j in n until raw.length) {
+            origToTrans[j] = sb.length
+            sb.append(raw[j])
+            transToOrigList.add(j)
+        }
+        origToTrans[raw.length] = sb.length
+        transToOrigList.add(raw.length)
+
+        val transToOrig = transToOrigList.toIntArray()
+        val offsetMapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int {
+                return origToTrans[offset.coerceIn(0, raw.length)]
+            }
+
+            override fun transformedToOriginal(offset: Int): Int {
+                return transToOrig[offset.coerceIn(0, sb.length)]
+            }
+        }
+
+        return TransformedText(AnnotatedString(sb.toString()), offsetMapping)
     }
 }

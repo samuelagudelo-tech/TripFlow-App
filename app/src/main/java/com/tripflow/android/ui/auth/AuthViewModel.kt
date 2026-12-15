@@ -1,6 +1,7 @@
 package com.tripflow.android.ui.auth
 
 import android.app.Application
+import android.util.Patterns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tripflow.android.data.local.TripFlowDatabase
@@ -168,6 +169,51 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         val hasLetter = password.any { it.isLetter() }
         val hasDigit = password.any { it.isDigit() }
         return password.length >= 8 && hasLetter && hasDigit
+    }
+
+    fun findUserByEmail(
+        email: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val trimmedEmail = email.trim()
+        if (trimmedEmail.isBlank() || !Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches()) {
+            onResult(false, "Ingresa un correo electrónico válido")
+            return
+        }
+        viewModelScope.launch {
+            val user = userDao.getUserByEmail(trimmedEmail)
+            if (user == null) {
+                onResult(false, "No existe una cuenta registrada con este correo")
+            } else {
+                onResult(true, null)
+            }
+        }
+    }
+
+    fun resetPasswordByEmail(
+        email: String,
+        newPassword: String,
+        confirmPassword: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val trimmedEmail = email.trim()
+        if (!isValidPassword(newPassword)) {
+            onResult(false, "La contraseña debe tener al menos 8 caracteres, una letra y un número")
+            return
+        }
+        if (newPassword != confirmPassword) {
+            onResult(false, "Las contraseñas no coinciden")
+            return
+        }
+        viewModelScope.launch {
+            val user = userDao.getUserByEmail(trimmedEmail)
+            if (user == null) {
+                onResult(false, "No se encontró la cuenta asociada a este correo")
+                return@launch
+            }
+            userDao.updatePassword(user.id, hashPassword(newPassword))
+            onResult(true, "Tu contraseña ha sido restablecida correctamente.")
+        }
     }
 
     private fun hashPassword(password: String): String {
